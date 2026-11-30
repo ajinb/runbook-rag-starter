@@ -35,6 +35,7 @@ export OPENAI_API_KEY=sk-...
 ```bash
 # Index a folder of Markdown files
 runbook-rag index examples/runbooks/
+# Re-running only embeds new or edited files (and drops deleted ones); --force re-embeds all
 
 # Ask a question — top-k chunks are retrieved and stuffed into the prompt
 runbook-rag ask "what do we do when checkout-svc latency spikes?"

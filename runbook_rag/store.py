@@ -33,6 +33,11 @@ def open_db(path: str) -> sqlite3.Connection:
     sqlite_vec.load(conn)
     conn.enable_load_extension(False)
     conn.execute("CREATE TABLE IF NOT EXISTS docs (id INTEGER PRIMARY KEY, path TEXT, body TEXT)")
+    # Content fingerprint, so re-indexing can skip files that have not changed.
+    # Added in place on databases created before the column existed.
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(docs)")}
+    if "fingerprint" not in columns:
+        conn.execute("ALTER TABLE docs ADD COLUMN fingerprint TEXT")
     conn.execute(
         f"CREATE VIRTUAL TABLE IF NOT EXISTS doc_vec USING vec0(id INTEGER PRIMARY KEY, "
         f"embedding FLOAT[{EMBED_DIM}])"
@@ -40,11 +45,25 @@ def open_db(path: str) -> sqlite3.Connection:
     return conn
 
 
-def upsert(conn: sqlite3.Connection, path: str, body: str, vector: list[float]) -> None:
+def fingerprint_of(conn: sqlite3.Connection, path: str) -> str | None:
+    """The stored content fingerprint for `path`, or None if absent or never recorded."""
+    row = conn.execute("SELECT fingerprint FROM docs WHERE path = ?", (path,)).fetchone()
+    return row[0] if row else None
+
+
+def upsert(
+    conn: sqlite3.Connection,
+    path: str,
+    body: str,
+    vector: list[float],
+    fingerprint: str | None = None,
+) -> None:
     cur = conn.execute("SELECT id FROM docs WHERE path = ?", (path,))
     row = cur.fetchone()
     if row is None:
-        cur = conn.execute("INSERT INTO docs (path, body) VALUES (?, ?)", (path, body))
+        cur = conn.execute(
+            "INSERT INTO docs (path, body, fingerprint) VALUES (?, ?, ?)", (path, body, fingerprint)
+        )
         doc_id = cur.lastrowid
         conn.execute(
             "INSERT INTO doc_vec (id, embedding) VALUES (?, ?)",
@@ -52,7 +71,9 @@ def upsert(conn: sqlite3.Connection, path: str, body: str, vector: list[float]) 
         )
     else:
         doc_id = row[0]
-        conn.execute("UPDATE docs SET body = ? WHERE id = ?", (body, doc_id))
+        conn.execute(
+            "UPDATE docs SET body = ?, fingerprint = ? WHERE id = ?", (body, fingerprint, doc_id)
+        )
         conn.execute(
             "UPDATE doc_vec SET embedding = ? WHERE id = ?",
             (_vec_to_blob(vector), doc_id),
