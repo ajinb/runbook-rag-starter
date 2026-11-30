@@ -27,6 +27,7 @@ def _top_k() -> int:
         raise ValueError(f"RUNBOOK_RAG_TOP_K must be at least 1, got {value}")
     return value
 
+
 _SYSTEM_PROMPT = """You are an SRE assistant answering questions from a curated set of runbooks.
 
 Rules:

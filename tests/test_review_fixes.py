@@ -107,10 +107,12 @@ def _stub_answer(monkeypatch, *, stop_reason: str, text: str = "Step 1. Promote 
 
     class FakeAnthropic:
         def __init__(self):
-            self.messages = SimpleNamespace(create=lambda **kw: SimpleNamespace(
-                stop_reason=stop_reason,
-                content=[SimpleNamespace(type="text", text=text)],
-            ))
+            self.messages = SimpleNamespace(
+                create=lambda **kw: SimpleNamespace(
+                    stop_reason=stop_reason,
+                    content=[SimpleNamespace(type="text", text=text)],
+                )
+            )
 
     monkeypatch.setattr(naive, "Anthropic", FakeAnthropic)
 
