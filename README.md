@@ -46,7 +46,7 @@ The answer includes the source files it used, so you can verify the model didn't
 
 Every one of these is in the blog post for a reason — the naïve version skipping them is the *lesson*:
 
-- **Chunking.** Each file is one chunk. A 50-page runbook is one vector. Obvious failure mode.
+- **Chunking.** Each file is one chunk. A 50-page runbook is one vector. Obvious failure mode. (Only the first ~24K characters are embedded, so a long file no longer fails the whole index run; the full text is still what gets quoted.)
 - **Hybrid retrieval.** No BM25 keyword fallback. Exact-match queries like ticket IDs or hostnames will miss.
 - **Reranking.** Top-k is returned in pure cosine order; no cross-encoder second pass.
 - **Empty-retrieval handling.** If nothing relevant comes back, the model still gets the prompt and may fabricate. Inspect the cited sources every time.

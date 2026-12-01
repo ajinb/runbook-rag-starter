@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 import struct
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from pathlib import Path
 
 import sqlite_vec
 
@@ -12,7 +13,10 @@ from runbook_rag.embed import EMBED_DIM
 
 
 def _vec_to_blob(v: Iterable[float]) -> bytes:
-    return struct.pack(f"{EMBED_DIM}f", *v)
+    values: Sequence[float] = v if isinstance(v, Sequence) else list(v)
+    if len(values) != EMBED_DIM:
+        raise ValueError(f"vector has {len(values)} dimensions; the store expects {EMBED_DIM}")
+    return struct.pack(f"{EMBED_DIM}f", *values)
 
 
 def open_db(path: str) -> sqlite3.Connection:
@@ -54,6 +58,26 @@ def upsert(conn: sqlite3.Connection, path: str, body: str, vector: list[float]) 
             (_vec_to_blob(vector), doc_id),
         )
     conn.commit()
+
+
+def prune(conn: sqlite3.Connection, folder: str, keep: set[str]) -> int:
+    """Delete indexed documents under ``folder`` that are not in ``keep``.
+
+    Without this, a runbook that was deleted or renamed stayed in the index and
+    kept being retrieved and quoted — an outdated procedure served as current.
+    Documents indexed from other folders are left alone. Returns rows removed.
+    """
+    root = Path(folder)
+    stale = [
+        (doc_id, path)
+        for doc_id, path in conn.execute("SELECT id, path FROM docs").fetchall()
+        if path not in keep and Path(path).is_relative_to(root)
+    ]
+    for doc_id, _path in stale:
+        conn.execute("DELETE FROM doc_vec WHERE id = ?", (doc_id,))
+        conn.execute("DELETE FROM docs WHERE id = ?", (doc_id,))
+    conn.commit()
+    return len(stale)
 
 
 def search(
