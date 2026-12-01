@@ -5,13 +5,15 @@ This is deliberately minimal. See the README for the production knobs this skips
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
 from anthropic import Anthropic
 
-from runbook_rag.embed import embed
-from runbook_rag.store import open_db, prune, search, upsert
+from runbook_rag import embed as _embed_mod
+from runbook_rag.embed import EMBED_DIM, embed
+from runbook_rag.store import fingerprint_of, open_db, prune, search, upsert
 
 _ANSWER_MODEL = os.environ.get("RUNBOOK_RAG_ANSWER_MODEL", "claude-sonnet-5-5")
 _MAX_TOKENS = 4096  # thinking counts against this on current models
@@ -37,24 +39,44 @@ Rules:
 """
 
 
-def index_folder(folder: str, db_path: str) -> int:
+def _fingerprint(body: str) -> str:
+    """Identifies the embedding a body would get: the text *and* the model that embeds it,
+    so switching RUNBOOK_RAG_EMBED_MODEL re-embeds everything instead of mixing spaces."""
+    key = f"{_embed_mod._EMBED_MODEL}\0{EMBED_DIM}\0{body}"
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def index_folder(
+    folder: str, db_path: str, *, force: bool = False, stats: dict[str, int] | None = None
+) -> int:
     """Index every Markdown file under `folder`. Returns the number indexed.
 
-    Documents previously indexed from `folder` whose files are gone (deleted,
-    renamed, emptied) are removed, so they can no longer be cited.
+    Files whose content (and embedding model) are unchanged since the last run
+    are not re-embedded — the embedding call is the only part that costs money.
+    `force=True` re-embeds everything. Documents previously indexed from
+    `folder` whose files are gone (deleted, renamed, emptied) are removed, so
+    they can no longer be cited. Pass a dict as `stats` to get the counts back
+    (`embedded`, `unchanged`, `removed`).
     """
     conn = open_db(db_path)
-    count = 0
+    counts = {"embedded": 0, "unchanged": 0, "removed": 0}
     seen: set[str] = set()
     for md_path in sorted(Path(folder).rglob("*.md")):
         body = md_path.read_text(encoding="utf-8")
         if not body.strip():
             continue
-        upsert(conn, str(md_path), body, embed(body))
-        seen.add(str(md_path))
-        count += 1
-    prune(conn, folder, seen)
-    return count
+        path = str(md_path)
+        seen.add(path)
+        fp = _fingerprint(body)
+        if not force and fingerprint_of(conn, path) == fp:
+            counts["unchanged"] += 1
+            continue
+        upsert(conn, path, body, embed(body), fingerprint=fp)
+        counts["embedded"] += 1
+    counts["removed"] = prune(conn, folder, seen)
+    if stats is not None:
+        stats.update(counts)
+    return counts["embedded"] + counts["unchanged"]
 
 
 def ask(question: str, db_path: str) -> tuple[str, list[str]]:
